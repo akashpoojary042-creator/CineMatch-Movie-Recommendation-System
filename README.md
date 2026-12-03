@@ -12,15 +12,6 @@ https://cinematch-movie-recommendation-system-hu2a3qggbzecbj55gj6u9x.streamlit.a
 
 ---
 
-## 🖥️ Application Preview
-
-Select a movie, explore its details, and discover recommendations with posters, ratings, and similarity scores.
-
-<!-- Add a screenshot after uploading it to your repository -->
-<!-- ![CineMatch Preview](assets/cinematch-preview.png) -->
-
----
-
 ## 🚀 Features
 
 - 🎥 Content-based movie recommendations
