@@ -3,23 +3,21 @@
 
 A content-based Movie Recommendation System built using Python, Machine Learning, Streamlit, and The Movie Database (TMDB) API.
 
-Discover movies similar to your favourite films with an interactive and user-friendly web application.
+Discover movies similar to your favourite films through an interactive and user-friendly web application.
+
+## 🌐 Live Demo
+
+🚀 **Try CineMatch:**  
+https://cinematch-movie-recommendation-system-hu2a3qggbzecbj55gj6u9x.streamlit.app/
 
 ---
 
 ## 🖥️ Application Preview
 
-### Movie Selection
+Select a movie, explore its details, and discover recommendations with posters, ratings, and similarity scores.
 
-Select a movie and explore its information, including poster, genres, and overview.
-
-### Recommendations
-
-Discover similar movies displayed in interactive recommendation cards with posters and similarity scores.
-
-> Add your application screenshots to the `assets/` folder and uncomment the following lines:
->
-> `![CineMatch Application](assets/cinematch-preview.png)`
+<!-- Add a screenshot after uploading it to your repository -->
+<!-- ![CineMatch Preview](assets/cinematch-preview.png) -->
 
 ---
 
@@ -34,6 +32,7 @@ Discover similar movies displayed in interactive recommendation cards with poste
 - 🎚️ Adjustable recommendation count
 - 🎚️ Minimum similarity filtering
 - 🌙 Dark-themed interactive interface
+- 📱 Interactive Streamlit web application
 
 ---
 
@@ -52,15 +51,15 @@ Discover similar movies displayed in interactive recommendation cards with poste
 
 ## 🧠 Machine Learning Approach
 
-CineMatch uses content-based filtering to recommend movies based on similarities between their features.
+CineMatch uses **content-based filtering** to recommend movies based on similarities between their features.
 
-The recommendation workflow:
+### Recommendation Workflow
 
 1. Movie dataset preprocessing
 2. Feature extraction and vectorization
 3. Similarity calculation using cosine similarity
-4. Ranking movies by similarity
-5. Displaying recommended movies through Streamlit
+4. Ranking movies based on similarity
+5. Displaying recommendations through Streamlit
 
 ---
 
@@ -89,39 +88,42 @@ CineMatch-Movie-Recommendation-System/
 └── README.md
 ```
 
-Note: The large similarity matrix is excluded from this repository and must be supplied separately for the current app to run.
+**Note:** The large similarity matrix is hosted separately on Hugging Face and downloaded by the application when required.
+
+🤗 **Model Repository:**  
+https://huggingface.co/akashpoojary042/CineMatch-Movie-Recommendation-System
 
 ---
 
 ## ⚙️ Installation
 
-### 1. Clone the repository
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/akashpoojary042-creator/CineMatch-Movie-Recommendation-System.git
 ```
 
-### 2. Navigate to the project
+### 2. Navigate to the Project
 
 ```bash
 cd CineMatch-Movie-Recommendation-System
 ```
 
-### 3. Create a virtual environment
+### 3. Create a Virtual Environment
 
 ```bash
 python -m venv .venv
 ```
 
-### 4. Activate the environment
+### 4. Activate the Environment
 
-Windows:
+**Windows:**
 
 ```bash
 .venv\Scripts\activate
 ```
 
-### 5. Install dependencies
+### 5. Install Dependencies
 
 ```bash
 pip install -r requirements.txt
@@ -131,7 +133,7 @@ pip install -r requirements.txt
 
 ## 🔑 TMDB API Configuration
 
-CineMatch uses TMDB to retrieve movie posters.
+CineMatch uses TMDB to retrieve movie posters and related movie information.
 
 Create a `.streamlit/secrets.toml` file:
 
@@ -141,7 +143,7 @@ TMDB_API_KEY = "YOUR_TMDB_API_KEY"
 
 Replace the placeholder with your own TMDB API key.
 
-Never upload your API key or `secrets.toml` to GitHub.
+**Important:** Never upload your API key or `secrets.toml` file to GitHub.
 
 ---
 
@@ -151,17 +153,26 @@ Never upload your API key or `secrets.toml` to GitHub.
 streamlit run app.py
 ```
 
+The application will open in your browser.
+
 ---
 
-## 📸 Application Preview
+## 📸 Screenshots
 
-Screenshots will be added here.
+Application screenshots will be added here to demonstrate the movie selection interface and recommendation results.
 
 ---
 
 ## 🎯 Project Objective
 
-The goal of CineMatch is to demonstrate practical implementation of content-based recommendation techniques, data preprocessing, similarity computation, API integration, and interactive application development.
+The objective of CineMatch is to demonstrate practical implementation of:
+
+- Content-based recommendation techniques
+- Data preprocessing and feature engineering
+- Similarity computation
+- API integration
+- Interactive web application development
+- Machine Learning deployment
 
 ---
 
@@ -177,8 +188,8 @@ Movie data and images are provided by TMDB.
 
 **Akash Poojary**
 
-- GitHub: [akashpoojary042-creator](https://github.com/akashpoojary042-creator)
-- LinkedIn: [Akash Poojary](https://www.linkedin.com/in/akash-poojary-a30985347/)
+- GitHub: https://github.com/akashpoojary042-creator
+- LinkedIn: https://www.linkedin.com/in/akash-poojary-a30985347/
 
 ---
 
