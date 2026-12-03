@@ -21,7 +21,6 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-
 .stApp {
     background-color: #0e1117;
     color: #ffffff;
@@ -70,17 +69,6 @@ st.markdown("""
     margin-top: 8px;
 }
 
-.poster-placeholder {
-    height: 270px;
-    background: #252a34;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 18px;
-    color: #aaaaaa;
-}
-
 div.stButton > button {
     background-color: #ff4b4b;
     color: white;
@@ -103,44 +91,67 @@ div.stButton > button:hover {
 footer {
     visibility: hidden;
 }
-
 </style>
 """, unsafe_allow_html=True)
-
 
 # --------------------------------------------------
 # PATHS AND API KEY
 # --------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_DIR = BASE_DIR / "models"
+
+# Correct capitalization for Streamlit Cloud / Linux
+MODEL_DIR = BASE_DIR / "Models"
+
+MOVIE_DATA_PATH = MODEL_DIR / "movie_data.pkl"
+SIMILARITY_PATH = MODEL_DIR / "similarity.pkl"
 
 try:
     API_KEY = st.secrets["TMDB_API_KEY"].strip()
 except Exception:
     API_KEY = ""
 
-
 # --------------------------------------------------
 # LOAD MODEL DATA
 # --------------------------------------------------
 
 @st.cache_resource
-def load_data():
+def load_movie_data(path):
+    return pd.read_pickle(path)
 
-    movies = pd.read_pickle(MODEL_DIR / "movie_data.pkl")
-    similarity = joblib.load(MODEL_DIR / "similarity.pkl")
 
-    return movies, similarity
+@st.cache_resource
+def load_similarity(path):
+    return joblib.load(path)
 
+
+if not MOVIE_DATA_PATH.exists():
+    st.error(
+        f"Movie data file not found: {MOVIE_DATA_PATH}. "
+        "Check that Models/movie_data.pkl is committed to GitHub."
+    )
+    st.stop()
+
+if not SIMILARITY_PATH.exists():
+    st.error(
+        "The similarity model is missing. "
+        "Models/similarity.pkl is approximately 184 MB and was excluded "
+        "from GitHub. Upload it to external model storage and configure "
+        "the app to download it securely, or use Git LFS."
+    )
+    st.stop()
 
 try:
-    movies, similarity = load_data()
+    movies = load_movie_data(MOVIE_DATA_PATH)
+    similarity = load_similarity(SIMILARITY_PATH)
 
 except Exception as e:
     st.error(f"Error loading movie model: {e}")
     st.stop()
 
+# --------------------------------------------------
+# VALIDATE DATA
+# --------------------------------------------------
 
 required_columns = [
     "original_title",
@@ -156,42 +167,35 @@ for column in required_columns:
         st.error(f"Missing required column: {column}")
         st.stop()
 
-
 if len(movies) != len(similarity):
-    st.error("Movie data and similarity matrix dimensions do not match.")
+    st.error(
+        "Movie data and similarity matrix dimensions do not match."
+    )
     st.stop()
-
 
 # --------------------------------------------------
 # HELPER FUNCTIONS
 # --------------------------------------------------
 
 def safe_number(value, default=0):
-
     try:
         if pd.isna(value):
             return default
-
         return float(value)
-
     except (ValueError, TypeError):
         return default
 
 
 def get_year(date):
-
     try:
         return str(pd.to_datetime(date).year)
-
     except Exception:
         return "N/A"
 
 
 def get_genres(genres):
-
     if isinstance(genres, list):
         return ", ".join(str(g) for g in genres)
-
     return "N/A"
 
 
@@ -206,7 +210,6 @@ def get_movie_poster(movie_title, movie_year, api_key):
         return None
 
     try:
-
         params = {
             "api_key": api_key,
             "query": str(movie_title),
@@ -232,13 +235,9 @@ def get_movie_poster(movie_title, movie_year, api_key):
 
         selected = results[0]
 
-        # Prefer matching release year
         if movie_year != "N/A":
-
             for result in results:
-
                 release_date = result.get("release_date", "")
-
                 if release_date.startswith(movie_year):
                     selected = result
                     break
@@ -256,7 +255,6 @@ def get_movie_poster(movie_title, movie_year, api_key):
     except requests.RequestException:
         return None
 
-
 # --------------------------------------------------
 # HEADER
 # --------------------------------------------------
@@ -272,7 +270,6 @@ st.markdown(
     '</div>',
     unsafe_allow_html=True
 )
-
 
 # --------------------------------------------------
 # SIDEBAR
@@ -295,7 +292,6 @@ minimum_similarity = st.sidebar.slider(
 )
 
 st.sidebar.markdown("---")
-
 st.sidebar.markdown("### 🎬 About CineMatch")
 
 st.sidebar.write(
@@ -304,10 +300,9 @@ st.sidebar.write(
 )
 
 st.sidebar.write(
-    "It recommends movies based on similarity between "
+    "It recommends movies based on similarities between "
     "movie content and features."
 )
-
 
 # --------------------------------------------------
 # MOVIE SELECTION
@@ -325,12 +320,11 @@ selected_movie = st.selectbox(
     movie_list
 )
 
-movie_index = movies[
+movie_index = movies.index[
     movies["original_title"].astype(str) == selected_movie
-].index[0]
+][0]
 
 selected_data = movies.loc[movie_index]
-
 
 # --------------------------------------------------
 # SELECTED MOVIE DETAILS
@@ -344,7 +338,6 @@ st.markdown(
 col1, col2 = st.columns([1, 2])
 
 with col1:
-
     year = get_year(selected_data["release_date"])
 
     poster = get_movie_poster(
@@ -355,39 +348,28 @@ with col1:
 
     if poster:
         st.image(poster, width=300)
-
     else:
         st.info("Poster not available")
 
-
 with col2:
-
-    st.markdown(
-        f"## {selected_movie}"
-    )
-
+    st.markdown(f"## {selected_movie}")
     st.write(f"📅 **Release Year:** {year}")
-
     st.write(
         f"⭐ **Rating:** "
         f"{safe_number(selected_data['vote_average']):.1f}/10"
     )
-
     st.write(
         f"🎭 **Genres:** "
         f"{get_genres(selected_data['genres_list'])}"
     )
-
     st.write(
         f"⏱️ **Runtime:** "
         f"{safe_number(selected_data['runtime']):.0f} minutes"
     )
-
     st.write(
         f"📈 **Popularity:** "
         f"{safe_number(selected_data['popularity']):.1f}"
     )
-
 
 # --------------------------------------------------
 # RECOMMENDATION BUTTON
@@ -421,7 +403,6 @@ if st.button(
         st.session_state["recommendations"] = scores
         st.session_state["selected_movie"] = selected_movie
 
-
 # --------------------------------------------------
 # DISPLAY RECOMMENDATIONS
 # --------------------------------------------------
@@ -434,24 +415,20 @@ if (
     recommendations = st.session_state["recommendations"]
 
     st.markdown("---")
-
     st.markdown(
         '<div class="section-title">🍿 Recommended Movies</div>',
         unsafe_allow_html=True
     )
 
     if not recommendations:
-
         st.warning(
             "No movies found. Try reducing the minimum similarity."
         )
 
     else:
-
         for start in range(0, len(recommendations), 4):
 
             batch = recommendations[start:start + 4]
-
             columns = st.columns(4)
 
             for col, (index, score) in zip(columns, batch):
@@ -470,11 +447,7 @@ if (
                     )
 
                     if poster:
-                        st.image(
-                            poster,
-                            width=180
-                        )
-
+                        st.image(poster, width=180)
                     else:
                         st.info("Poster unavailable")
 
@@ -484,9 +457,7 @@ if (
                     )
 
                     st.markdown(
-                        f'<div class="movie-info">'
-                        f'📅 {movie_year}'
-                        f'</div>',
+                        f'<div class="movie-info">📅 {movie_year}</div>',
                         unsafe_allow_html=True
                     )
 
@@ -516,7 +487,6 @@ if (
                     st.progress(
                         min(max(float(score), 0.0), 1.0)
                     )
-
 
 # --------------------------------------------------
 # FOOTER
