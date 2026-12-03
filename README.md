@@ -7,6 +7,22 @@ Discover movies similar to your favourite films with an interactive and user-fri
 
 ---
 
+## 🖥️ Application Preview
+
+### Movie Selection
+
+Select a movie and explore its information, including poster, genres, and overview.
+
+### Recommendations
+
+Discover similar movies displayed in interactive recommendation cards with posters and similarity scores.
+
+> Add your application screenshots to the `assets/` folder and uncomment the following lines:
+>
+> `![CineMatch Application](assets/cinematch-preview.png)`
+
+---
+
 ## 🚀 Features
 
 - 🎥 Content-based movie recommendations
