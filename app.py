@@ -1,25 +1,25 @@
 
 import os
+import json
+import ast
 import pickle
-import html
 from pathlib import Path
 
+import requests
 import joblib
 import numpy as np
 import pandas as pd
-import requests
 import streamlit as st
 
 
-# =========================================================
-# CONFIGURATION
-# =========================================================
+# ============================================================
+# CONFIG
+# ============================================================
 
 st.set_page_config(
-    page_title="CineMatch | Discover Cinema",
+    page_title="CineMatch | Movie Recommendations",
     page_icon="🎬",
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -37,465 +37,229 @@ HF_MODEL_URL = (
 MODEL_DIR.mkdir(exist_ok=True)
 
 
-# =========================================================
-# PREMIUM CINEMATIC CSS
-# =========================================================
+# ============================================================
+# CUSTOM DESIGN
+# ============================================================
 
 st.markdown(
     """
-<style>
+    <style>
+    .block-container {
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+        max-width: 1600px;
+    }
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap');
+    h1 {
+        font-weight: 800 !important;
+        letter-spacing: -1px;
+    }
 
-:root {
-    --accent: #e50946;
-    --accent2: #ff477e;
-    --surface: #15151c;
-    --surface2: #1c1c25;
-    --muted: #a1a1b3;
-    --text: #f8f8fc;
-}
+    .hero-subtitle {
+        color: #9ca3af;
+        font-size: 17px;
+        margin-top: -10px;
+        margin-bottom: 30px;
+    }
 
-html, body, [class*="css"] {
-    font-family: 'DM Sans', sans-serif;
-}
+    .section-heading {
+        font-size: 27px;
+        font-weight: 750;
+        margin-top: 12px;
+        margin-bottom: 18px;
+    }
 
-.stApp {
-    background:
-        radial-gradient(ellipse at 15% 0%, rgba(229,9,70,.10), transparent 35%),
-        radial-gradient(ellipse at 85% 15%, rgba(100,60,180,.08), transparent 30%),
-        #0b0b10;
-    color: var(--text);
-}
+    .movie-card-title {
+        font-size: 17px;
+        font-weight: 700;
+        min-height: 48px;
+        line-height: 1.35;
+        margin-top: 10px;
+        margin-bottom: 8px;
+    }
 
-.block-container {
-    max-width: 1550px;
-    padding-top: 2rem;
-    padding-bottom: 4rem;
-}
+    .movie-meta {
+        font-size: 13px;
+        color: #c0c0c0;
+        line-height: 1.9;
+    }
 
-h1, h2, h3 {
-    font-family: 'Outfit', sans-serif !important;
-    letter-spacing: -.5px;
-}
+    .selected-title {
+        font-size: 32px;
+        font-weight: 800;
+        margin-bottom: 15px;
+    }
 
-[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #14141b, #101015);
-    border-right: 1px solid rgba(255,255,255,.07);
-}
+    .selected-meta {
+        font-size: 15px;
+        line-height: 2.1;
+        color: #d2d2d2;
+    }
 
-[data-testid="stSidebar"] h1,
-[data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3 {
-    font-family: 'Outfit', sans-serif;
-}
+    .similarity-label {
+        font-size: 14px;
+        font-weight: 700;
+        margin-top: 9px;
+        margin-bottom: 5px;
+    }
 
-[data-testid="stSidebar"] p {
-    color: #b8b8c6;
-    line-height: 1.7;
-}
+    .footer {
+        text-align: center;
+        color: #9ca3af;
+        font-size: 13px;
+        margin-top: 45px;
+    }
 
-#MainMenu, footer {
-    visibility: hidden;
-}
+    div[data-testid="stImage"] img {
+        border-radius: 10px;
+    }
 
-header[data-testid="stHeader"] {
-    background: transparent;
-}
+    div[data-testid="stProgressBar"] {
+        height: 8px;
+    }
 
-/* Brand */
-
-.brand {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    margin-bottom: 8px;
-}
-
-.brand-icon {
-    width: 52px;
-    height: 52px;
-    border-radius: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 27px;
-    background: linear-gradient(135deg, #f20b4c, #8c123c);
-    box-shadow: 0 8px 35px rgba(229,9,70,.25);
-}
-
-.brand-title {
-    font-family: 'Outfit', sans-serif;
-    font-size: 36px;
-    font-weight: 800;
-    letter-spacing: -1.5px;
-    line-height: 1;
-}
-
-.brand-title span {
-    color: #ff315f;
-}
-
-.brand-caption {
-    color: #9292a4;
-    font-size: 13px;
-    margin-top: 7px;
-    letter-spacing: .4px;
-}
-
-.eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 2.5px;
-    color: #ff527a;
-    font-size: 11px;
-    font-weight: 800;
-    margin-bottom: 12px;
-}
-
-.hero-title {
-    font-family: 'Outfit', sans-serif;
-    font-size: clamp(30px, 4vw, 54px);
-    font-weight: 800;
-    line-height: 1.08;
-    letter-spacing: -1.5px;
-    margin-bottom: 12px;
-}
-
-.hero-title span {
-    background: linear-gradient(90deg, #ff456f, #ff9b8c);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-}
-
-.hero-desc {
-    color: #a5a5b5;
-    font-size: 15px;
-    line-height: 1.8;
-    max-width: 620px;
-}
-
-.section-title {
-    font-family: 'Outfit', sans-serif;
-    font-size: 26px;
-    font-weight: 750;
-    letter-spacing: -.5px;
-}
-
-.section-subtitle {
-    color: #9999aa;
-    font-size: 13px;
-    margin-top: -10px;
-    margin-bottom: 22px;
-}
-
-.pill {
-    display: inline-block;
-    padding: 7px 13px;
-    border-radius: 30px;
-    background: rgba(229,9,70,.13);
-    border: 1px solid rgba(255,70,115,.25);
-    color: #ff7897;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: .8px;
-}
-
-/* Search and inputs */
-
-div[data-baseweb="select"] > div {
-    background: #17171f !important;
-    border: 1px solid #30303b !important;
-    border-radius: 12px !important;
-    min-height: 48px;
-}
-
-div[data-baseweb="select"] > div:hover {
-    border-color: #e50946 !important;
-}
-
-.stSlider > div > div > div > div {
-    background-color: #e50946 !important;
-}
-
-/* Buttons */
-
-.stButton > button {
-    border-radius: 12px !important;
-    min-height: 46px;
-    font-weight: 700 !important;
-    border: 1px solid rgba(255,255,255,.09) !important;
-    transition: all .2s ease;
-}
-
-.stButton > button[kind="primary"] {
-    background: linear-gradient(100deg, #e50946, #ff426b) !important;
-    color: white !important;
-    border: none !important;
-    box-shadow: 0 8px 25px rgba(229,9,70,.18);
-}
-
-.stButton > button[kind="primary"]:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 35px rgba(229,9,70,.3);
-}
-
-/* Movie poster image */
-
-div[data-testid="stImage"] img {
-    border-radius: 13px;
-    transition: transform .25s ease, box-shadow .25s ease;
-}
-
-div[data-testid="stImage"] img:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 15px 40px rgba(0,0,0,.4);
-}
-
-/* Movie card */
-
-.movie-card {
-    background: linear-gradient(180deg, #191922, #131319);
-    border: 1px solid rgba(255,255,255,.065);
-    border-radius: 15px;
-    padding: 13px;
-    margin-top: 9px;
-    transition: border-color .2s ease, transform .2s ease;
-}
-
-.movie-card:hover {
-    border-color: rgba(255,70,115,.4);
-    transform: translateY(-3px);
-}
-
-.movie-title {
-    font-family: 'Outfit', sans-serif;
-    font-weight: 700;
-    font-size: 16px;
-    line-height: 1.4;
-    min-height: 46px;
-    margin: 7px 0;
-}
-
-.movie-meta {
-    color: #aaaaba;
-    font-size: 12px;
-    line-height: 1.9;
-}
-
-.score-label {
-    color: #ff7897;
-    font-size: 12px;
-    font-weight: 800;
-    margin-top: 12px;
-}
-
-/* Selected movie panel */
-
-.selected-panel {
-    background:
-        radial-gradient(ellipse at top right, rgba(229,9,70,.12), transparent 45%),
-        linear-gradient(140deg, #191920, #111116);
-    border: 1px solid rgba(255,255,255,.07);
-    border-radius: 20px;
-    padding: 22px;
-}
-
-.selected-heading {
-    font-family: 'Outfit', sans-serif;
-    font-size: 30px;
-    font-weight: 800;
-    line-height: 1.2;
-    margin: 8px 0 14px;
-}
-
-.selected-overview {
-    color: #b6b6c4;
-    font-size: 14px;
-    line-height: 1.85;
-    margin-top: 18px;
-}
-
-.stat-chip {
-    display: inline-block;
-    background: #23232d;
-    border: 1px solid #33333e;
-    color: #dedee8;
-    padding: 7px 10px;
-    border-radius: 9px;
-    font-size: 12px;
-    margin: 3px 4px 3px 0;
-}
-
-hr {
-    border-color: rgba(255,255,255,.08) !important;
-}
-
-.empty-state {
-    padding: 35px 20px;
-    background: #15151c;
-    border: 1px dashed #383844;
-    border-radius: 16px;
-    color: #aaaaba;
-    text-align: center;
-}
-
-.footer {
-    border-top: 1px solid rgba(255,255,255,.07);
-    padding-top: 24px;
-    margin-top: 50px;
-    color: #777786;
-    font-size: 12px;
-    text-align: center;
-    line-height: 2;
-}
-
-</style>
-""",
+    button[kind="primary"] {
+        min-height: 48px;
+        font-weight: 700;
+    }
+    </style>
+    """,
     unsafe_allow_html=True,
 )
 
 
-# =========================================================
-# TMDB
-# =========================================================
+# ============================================================
+# TMDB CREDENTIALS
+# ============================================================
 
-def credentials():
+def get_tmdb_credentials():
+
+    api_key = ""
+    bearer = ""
 
     try:
-        api = str(st.secrets.get("TMDB_API_KEY", "")).strip()
-        token = str(st.secrets.get("TMDB_ACCESS_TOKEN", "")).strip()
+        api_key = str(
+            st.secrets.get("TMDB_API_KEY", "")
+        ).strip()
+
+        bearer = str(
+            st.secrets.get("TMDB_ACCESS_TOKEN", "")
+        ).strip()
+
     except Exception:
-        api = ""
-        token = ""
+        pass
 
-    api = api or os.getenv("TMDB_API_KEY", "")
-    token = token or os.getenv("TMDB_ACCESS_TOKEN", "")
+    api_key = api_key or os.getenv("TMDB_API_KEY", "")
+    bearer = bearer or os.getenv("TMDB_ACCESS_TOKEN", "")
 
-    return api, token
+    return api_key.strip(), bearer.strip()
 
 
-def tmdb_get(endpoint, params=None):
+def tmdb_request(url, params=None):
 
-    api, token = credentials()
+    api_key, bearer = get_tmdb_credentials()
 
     headers = {}
-    params = dict(params or {})
+    params = params.copy() if params else {}
 
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    elif api:
-        params["api_key"] = api
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+
+    elif api_key:
+        params["api_key"] = api_key
+
     else:
         return None
 
     try:
+
         response = requests.get(
-            "https://api.themoviedb.org/3/" + endpoint,
-            params=params,
+            url,
             headers=headers,
+            params=params,
             timeout=15,
         )
 
-        if response.status_code == 200:
-            return response.json()
+        if response.status_code != 200:
+            return None
+
+        return response.json()
 
     except requests.RequestException:
-        pass
-
-    return None
+        return None
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def tmdb_search(title):
+# ============================================================
+# HUGGING FACE SIMILARITY MATRIX
+# ============================================================
 
-    result = tmdb_get(
-        "search/movie",
-        {"query": title, "language": "en-US"},
-    )
+def download_similarity_model():
 
-    if not result:
-        return {}
+    if SIMILARITY_PATH.exists():
 
-    items = result.get("results", [])
+        if SIMILARITY_PATH.stat().st_size > 100_000_000:
+            return SIMILARITY_PATH
 
-    if not items:
-        return {}
+        SIMILARITY_PATH.unlink()
 
-    exact = next(
-        (
-            m for m in items
-            if m.get("title", "").lower() == title.lower()
-        ),
-        None,
-    )
+    temp_path = MODEL_DIR / "similarity.download"
 
-    return exact or items[0]
+    try:
 
+        with requests.get(
+            HF_MODEL_URL,
+            stream=True,
+            timeout=(30, 600),
+        ) as response:
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def tmdb_details(movie_id):
+            response.raise_for_status()
 
-    if not movie_id:
-        return {}
+            with open(temp_path, "wb") as file:
 
-    return tmdb_get(
-        f"movie/{movie_id}",
-        {"language": "en-US"},
-    ) or {}
+                for chunk in response.iter_content(
+                    chunk_size=1024 * 1024
+                ):
 
+                    if chunk:
+                        file.write(chunk)
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def movie_info(title):
+        if temp_path.stat().st_size < 100_000_000:
+            raise ValueError("Downloaded model file is too small.")
 
-    search = tmdb_search(title)
-    movie_id = search.get("id")
-    details = tmdb_details(movie_id) if movie_id else {}
+        test_model = joblib.load(temp_path)
 
-    poster = (
-        details.get("poster_path")
-        or search.get("poster_path")
-    )
+        if not isinstance(test_model, np.ndarray):
+            test_model = np.asarray(test_model)
 
-    poster_url = (
-        "https://image.tmdb.org/t/p/w500" + poster
-        if poster else None
-    )
+        if test_model.shape != (4803, 4803):
+            raise ValueError(
+                f"Invalid similarity matrix: {test_model.shape}"
+            )
 
-    release = (
-        details.get("release_date")
-        or search.get("release_date")
-        or ""
-    )
+        del test_model
 
-    genres = details.get("genres") or []
+        temp_path.replace(SIMILARITY_PATH)
 
-    genre_names = [
-        g.get("name")
-        for g in genres
-        if isinstance(g, dict) and g.get("name")
-    ]
+        return SIMILARITY_PATH
 
-    return {
-        "poster": poster_url,
-        "year": release[:4] if release else "N/A",
-        "rating": details.get("vote_average") or search.get("vote_average"),
-        "runtime": details.get("runtime"),
-        "popularity": details.get("popularity") or search.get("popularity"),
-        "genres": genre_names,
-        "overview": details.get("overview") or search.get("overview") or "",
-    }
+    except Exception:
+
+        if temp_path.exists():
+            temp_path.unlink()
+
+        raise
 
 
-# =========================================================
-# MODEL LOADING
-# =========================================================
+# ============================================================
+# LOAD MOVIES
+# ============================================================
 
-@st.cache_resource
-def load_movie_data():
+@st.cache_resource(show_spinner="Loading CineMatch database...")
+def load_movies():
 
     if not MOVIE_DATA_PATH.exists():
         raise FileNotFoundError(
-            "Models/movie_data.pkl was not found in repository."
+            f"Movie database not found: {MOVIE_DATA_PATH}"
         )
 
     with open(MOVIE_DATA_PATH, "rb") as file:
@@ -503,55 +267,33 @@ def load_movie_data():
 
     if isinstance(data, pd.DataFrame):
         movies = data.copy()
-    else:
+
+    elif isinstance(data, dict):
         movies = pd.DataFrame(data)
 
+    else:
+        raise TypeError(
+            "movie_data.pkl must contain DataFrame or dictionary"
+        )
+
     if "title" not in movies.columns:
-        raise ValueError("Movie database does not have a title column.")
+
+        if "original_title" in movies.columns:
+            movies["title"] = movies["original_title"]
+
+        else:
+            raise ValueError("Movie title column not found.")
 
     movies["title"] = movies["title"].astype(str)
 
     return movies.reset_index(drop=True)
 
 
-def download_similarity():
-
-    if SIMILARITY_PATH.exists():
-        if SIMILARITY_PATH.stat().st_size > 100_000_000:
-            return SIMILARITY_PATH
-
-        SIMILARITY_PATH.unlink()
-
-    temp = MODEL_DIR / "similarity.download"
-
-    with requests.get(
-        HF_MODEL_URL,
-        stream=True,
-        timeout=(30, 600),
-    ) as response:
-
-        response.raise_for_status()
-
-        with open(temp, "wb") as f:
-            for chunk in response.iter_content(1024 * 1024):
-                if chunk:
-                    f.write(chunk)
-
-    if temp.stat().st_size < 100_000_000:
-        temp.unlink(missing_ok=True)
-        raise ValueError(
-            "Hugging Face download was incomplete or returned an error page."
-        )
-
-    temp.replace(SIMILARITY_PATH)
-
-    return SIMILARITY_PATH
-
-
-@st.cache_resource(show_spinner="Preparing recommendation engine...")
+@st.cache_resource(show_spinner="Loading recommendation model...")
 def load_similarity():
 
-    path = download_similarity()
+    path = download_similarity_model()
+
     matrix = joblib.load(path)
 
     if not isinstance(matrix, np.ndarray):
@@ -559,29 +301,34 @@ def load_similarity():
 
     if matrix.shape != (4803, 4803):
         raise ValueError(
-            f"Similarity matrix dimensions incorrect: {matrix.shape}"
+            f"Expected similarity shape (4803, 4803), got {matrix.shape}"
         )
 
     return matrix
 
 
-# =========================================================
-# HELPERS
-# =========================================================
+# ============================================================
+# FORMAT GENRES
+# ============================================================
 
-def genres_from_row(row):
+def format_genres(value):
 
-    value = row.get("genres", [])
+    if value is None:
+        return "Not available"
+
+    if isinstance(value, float) and pd.isna(value):
+        return "Not available"
 
     if isinstance(value, str):
 
         try:
-            import json
             value = json.loads(value)
+
         except Exception:
+
             try:
-                import ast
                 value = ast.literal_eval(value)
+
             except Exception:
                 return value
 
@@ -592,459 +339,573 @@ def genres_from_row(row):
         for item in value:
 
             if isinstance(item, dict):
-                if item.get("name"):
-                    names.append(item["name"])
+                name = item.get("name")
+
+                if name:
+                    names.append(str(name))
 
             elif isinstance(item, str):
                 names.append(item)
 
-        return ", ".join(names) if names else "Genre unavailable"
+        if names:
+            return ", ".join(names)
 
-    return "Genre unavailable"
-
-
-def safe_number(value, suffix=""):
-
-    try:
-        if value is None or pd.isna(value):
-            return "N/A"
-
-        return f"{float(value):.1f}{suffix}"
-
-    except Exception:
-        return "N/A"
+    return str(value)
 
 
-def recommend(title, movies, similarity, count, threshold):
+# ============================================================
+# TMDB SEARCH AND MOVIE METADATA
+# ============================================================
 
-    matches = movies.index[
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_tmdb_movie(title):
+
+    data = tmdb_request(
+        "https://api.themoviedb.org/3/search/movie",
+        {
+            "query": title,
+            "language": "en-US",
+            "include_adult": "false",
+        },
+    )
+
+    if not data:
+        return {}
+
+    results = data.get("results", [])
+
+    if not results:
+        return {}
+
+    # Prefer exact title match
+    title_lower = title.lower().strip()
+
+    exact = next(
+        (
+            item for item in results
+            if item.get("title", "").lower().strip()
+            == title_lower
+        ),
+        None,
+    )
+
+    chosen = exact or results[0]
+
+    return chosen
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_tmdb_details(movie_id):
+
+    if not movie_id:
+        return {}
+
+    data = tmdb_request(
+        f"https://api.themoviedb.org/3/movie/{movie_id}",
+        {"language": "en-US"},
+    )
+
+    return data or {}
+
+
+def get_poster_url(title):
+
+    result = get_tmdb_movie(title)
+
+    poster_path = result.get("poster_path")
+
+    if not poster_path:
+        return None
+
+    return (
+        "https://image.tmdb.org/t/p/w500"
+        + poster_path
+    )
+
+
+def movie_metadata(title, row=None):
+
+    result = get_tmdb_movie(title)
+
+    movie_id = result.get("id")
+    details = get_tmdb_details(movie_id) if movie_id else {}
+
+    year = ""
+
+    release_date = (
+        details.get("release_date")
+        or result.get("release_date")
+        or ""
+    )
+
+    if release_date:
+        year = str(release_date)[:4]
+
+    rating = (
+        details.get("vote_average")
+        or result.get("vote_average")
+    )
+
+    popularity = (
+        details.get("popularity")
+        or result.get("popularity")
+    )
+
+    runtime = details.get("runtime")
+
+    if row is not None:
+
+        if not year:
+            local_date = row.get("release_date")
+
+            if local_date and not pd.isna(local_date):
+                year = str(local_date)[:4]
+
+        if rating is None:
+            rating = row.get("vote_average")
+
+        if popularity is None:
+            popularity = row.get("popularity")
+
+        if runtime is None:
+            runtime = row.get("runtime")
+
+    return {
+        "year": year or "N/A",
+        "rating": rating,
+        "runtime": runtime,
+        "popularity": popularity,
+        "genres": details.get("genres"),
+        "poster": (
+            "https://image.tmdb.org/t/p/w500"
+            + result["poster_path"]
+            if result.get("poster_path")
+            else None
+        ),
+        "overview": details.get("overview")
+        or result.get("overview")
+        or "",
+    }
+
+
+# ============================================================
+# RECOMMENDATIONS
+# ============================================================
+
+def recommend_movies(
+    title,
+    movies,
+    similarity,
+    count,
+    minimum_similarity,
+):
+
+    matches = movies[
         movies["title"].str.lower() == title.lower()
-    ].tolist()
+    ]
 
-    if not matches:
+    if matches.empty:
         return []
 
-    idx = matches[0]
-    scores = similarity[idx]
-    sorted_ids = np.argsort(scores)[::-1]
+    movie_index = int(matches.index[0])
 
-    results = []
+    scores = similarity[movie_index]
 
-    for movie_idx in sorted_ids:
+    indices = np.argsort(scores)[::-1]
 
-        movie_idx = int(movie_idx)
+    recommendations = []
 
-        if movie_idx == idx:
+    for idx in indices:
+
+        idx = int(idx)
+
+        if idx == movie_index:
             continue
 
-        if movie_idx >= len(movies):
+        if idx >= len(movies):
             continue
 
-        score = float(scores[movie_idx])
+        score = float(scores[idx])
 
-        if score < threshold:
+        if score < minimum_similarity:
             continue
 
-        results.append(
-            (movie_idx, score)
+        row = movies.iloc[idx]
+
+        recommendations.append(
+            {
+                "title": str(row["title"]),
+                "score": score,
+                "index": idx,
+                "row": row,
+            }
         )
 
-        if len(results) >= count:
+        if len(recommendations) >= count:
             break
 
-    return results
+    return recommendations
 
 
-# =========================================================
-# LOAD APP
-# =========================================================
+# ============================================================
+# DISPLAY MOVIE METADATA
+# ============================================================
+
+def display_metadata(meta, genres=None):
+
+    year = meta.get("year", "N/A")
+    rating = meta.get("rating")
+    runtime = meta.get("runtime")
+    popularity = meta.get("popularity")
+
+    st.markdown(
+        f"🗓️ **Release Year:** {year}"
+    )
+
+    if rating is not None and not pd.isna(rating):
+
+        try:
+            st.markdown(
+                f"⭐ **Rating:** {float(rating):.1f}/10"
+            )
+        except Exception:
+            pass
+
+    if genres:
+        st.markdown(f"🎭 **Genres:** {genres}")
+
+    if runtime is not None and not pd.isna(runtime):
+
+        try:
+            st.markdown(
+                f"⏱️ **Runtime:** {int(runtime)} minutes"
+            )
+        except Exception:
+            pass
+
+    if popularity is not None and not pd.isna(popularity):
+
+        try:
+            st.markdown(
+                f"📊 **Popularity:** {float(popularity):.1f}"
+            )
+        except Exception:
+            pass
+
+
+# ============================================================
+# HEADER
+# ============================================================
+
+st.title("🎬 CineMatch")
+
+st.markdown(
+    """
+    <div class="hero-subtitle">
+    Discover your next favorite movie with intelligent recommendations.
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ============================================================
+# LOAD DATA
+# ============================================================
 
 try:
-    movies = load_movie_data()
+
+    movies = load_movies()
     similarity = load_similarity()
 
     if len(movies) != similarity.shape[0]:
         st.error(
-            "The movie dataset and similarity model have different sizes."
+            "Movie database and similarity matrix sizes do not match."
         )
         st.stop()
 
 except Exception as error:
-    st.error("CineMatch could not initialize.")
+
+    st.error("Unable to load CineMatch models.")
     st.exception(error)
     st.stop()
 
 
-# =========================================================
+# ============================================================
 # SIDEBAR
-# =========================================================
+# ============================================================
 
 with st.sidebar:
 
-    st.markdown(
-        """
-        <div class="brand">
-            <div class="brand-icon">🎬</div>
-            <div>
-                <div class="brand-title">Cine<span>Match</span></div>
-                <div class="brand-caption">YOUR PERSONAL CINEMA GUIDE</div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    st.header("⚙️ Settings")
+
+    recommendation_count = st.slider(
+        "Number of recommendations",
+        min_value=4,
+        max_value=20,
+        value=12,
+    )
+
+    similarity_percent = st.slider(
+        "Minimum similarity (%)",
+        min_value=0,
+        max_value=100,
+        value=0,
+        step=5,
     )
 
     st.divider()
 
-    st.markdown("### ⚙️ Discovery Settings")
+    st.markdown("### About CineMatch")
 
-    count = st.slider(
-        "Recommendations",
-        4,
-        20,
-        12,
-        1,
+    st.write(
+        "CineMatch is a content-based movie recommendation system "
+        "built using Python, machine learning and Streamlit."
     )
 
-    threshold = st.slider(
-        "Minimum similarity",
-        0,
-        100,
-        0,
-        5,
+    st.write(
+        "It recommends movies based on similarity between "
+        "movie content and metadata."
     )
 
     st.caption(
-        "Higher similarity values return closer content matches."
+        "Movie posters and additional metadata are retrieved from TMDB."
     )
 
-    st.divider()
 
-    st.markdown("### ✨ About CineMatch")
-
-    st.write(
-        "A personalized movie discovery experience powered by "
-        "content-based filtering and cosine similarity."
-    )
-
-    st.markdown(
-        """
-        <span class="pill">PYTHON</span>
-        <span class="pill">MACHINE LEARNING</span>
-        <span class="pill">STREAMLIT</span>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.divider()
-
-    st.caption("Movie posters and metadata powered by TMDB.")
-
-
-# =========================================================
-# HERO
-# =========================================================
-
-hero_left, hero_right = st.columns([1.6, 1], vertical_alignment="center")
-
-with hero_left:
-
-    st.markdown(
-        """
-        <div class="eyebrow">YOUR NEXT FAVORITE MOVIE STARTS HERE</div>
-        <div class="hero-title">
-            Find films you'll<br>
-            <span>fall in love with.</span>
-        </div>
-        <div class="hero-desc">
-            Discover hidden gems and cinematic favorites.
-            Pick a movie you love and let CineMatch find
-            your next obsession.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-with hero_right:
-
-    st.markdown(
-        """
-        <div style="text-align:right;padding:15px 10px;">
-            <span class="pill">✦ PERSONALIZED DISCOVERY</span>
-            <div style="font-size:45px;margin-top:15px;">🍿 🎞️ ✨</div>
-            <div style="color:#888899;font-size:13px;">
-                Explore. Discover. Watch.
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-st.markdown("<br>", unsafe_allow_html=True)
-
-
-# =========================================================
-# MOVIE SEARCH
-# =========================================================
+# ============================================================
+# SELECT MOVIE
+# ============================================================
 
 st.markdown(
-    '<div class="section-title">🔎 Choose your starting movie</div>',
+    '<div class="section-heading">🔍 Find Similar Movies</div>',
     unsafe_allow_html=True,
 )
 
-st.markdown(
-    '<div class="section-subtitle">'
-    'Search thousands of movies to begin your discovery journey.'
-    '</div>',
-    unsafe_allow_html=True,
+titles = sorted(
+    movies["title"].dropna().unique().tolist()
 )
 
-titles = sorted(movies["title"].dropna().unique().tolist())
-
-selected = st.selectbox(
-    "Search movie",
+selected_movie = st.selectbox(
+    "Choose a movie you enjoy",
     titles,
     index=None,
-    placeholder="Type a movie title...",
-    label_visibility="collapsed",
+    placeholder="Search for a movie...",
 )
 
 
-# =========================================================
-# SELECTED MOVIE
-# =========================================================
+# ============================================================
+# SELECTED MOVIE DISPLAY
+# ============================================================
 
-if selected:
+if selected_movie:
 
-    row = movies[
-        movies["title"].str.lower() == selected.lower()
+    selected_row = movies[
+        movies["title"] == selected_movie
     ].iloc[0]
 
-    info = movie_info(selected)
+    selected_meta = movie_metadata(
+        selected_movie,
+        selected_row,
+    )
 
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.divider()
 
     st.markdown(
-        '<div class="eyebrow">YOUR CINEMATIC PICK</div>',
+        '<div class="section-heading">🎞️ Selected Movie</div>',
         unsafe_allow_html=True,
     )
 
-    with st.container(border=True):
+    poster_col, detail_col = st.columns(
+        [1, 3],
+        vertical_alignment="center",
+    )
 
-        poster_col, detail_col = st.columns(
-            [1, 2.7],
-            vertical_alignment="center",
+    with poster_col:
+
+        if selected_meta["poster"]:
+
+            st.image(
+                selected_meta["poster"],
+                width=300,
+            )
+
+        else:
+
+            st.info("Poster unavailable")
+
+    with detail_col:
+
+        st.markdown(
+            f'<div class="selected-title">{selected_movie}</div>',
+            unsafe_allow_html=True,
         )
 
-        with poster_col:
+        local_genres = format_genres(
+            selected_row.get("genres")
+        )
 
-            if info["poster"]:
-                st.image(info["poster"], width=300)
-            else:
-                st.markdown(
-                    '<div class="empty-state">🎬<br>Poster unavailable</div>',
-                    unsafe_allow_html=True,
-                )
+        tmdb_genres = selected_meta.get("genres")
 
-        with detail_col:
+        if isinstance(tmdb_genres, list):
 
-            st.markdown(
-                f'<div class="selected-heading">'
-                f'{html.escape(selected)}</div>',
-                unsafe_allow_html=True,
-            )
+            names = [
+                genre.get("name")
+                for genre in tmdb_genres
+                if genre.get("name")
+            ]
 
-            st.markdown(
-                f'<span class="pill">🎞️ {html.escape(str(info["year"]))}</span>',
-                unsafe_allow_html=True,
-            )
+            if names:
+                local_genres = ", ".join(names)
 
-            st.markdown("<br><br>", unsafe_allow_html=True)
+        display_metadata(
+            selected_meta,
+            genres=local_genres,
+        )
 
-            st.markdown(
-                f'<span class="stat-chip">⭐ Rating '
-                f'{safe_number(info["rating"])}/10</span>'
-                f'<span class="stat-chip">⏱️ '
-                f'{str(info["runtime"] or "N/A")} min</span>'
-                f'<span class="stat-chip">📈 Popularity '
-                f'{safe_number(info["popularity"])}</span>',
-                unsafe_allow_html=True,
-            )
+        overview = (
+            selected_meta.get("overview")
+            or selected_row.get("overview")
+            or ""
+        )
 
-            genres = info["genres"] or []
+        if overview and not pd.isna(overview):
+            st.write(overview)
 
-            if genres:
-                st.markdown(
-                    "🎭 " + " · ".join(genres[:5])
-                )
-            else:
-                st.markdown(
-                    "🎭 " + genres_from_row(row)
-                )
-
-            overview = info["overview"]
-
-            if not overview:
-                overview = str(row.get("overview", ""))
-
-            if overview and overview != "nan":
-                st.markdown(
-                    f'<div class="selected-overview">'
-                    f'{html.escape(overview)}</div>',
-                    unsafe_allow_html=True,
-                )
-
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.divider()
 
     if st.button(
-        "✨  DISCOVER SIMILAR MOVIES",
+        "✨ Recommend Similar Movies",
         type="primary",
         use_container_width=True,
     ):
 
-        results = recommend(
-            selected,
+        results = recommend_movies(
+            selected_movie,
             movies,
             similarity,
-            count,
-            threshold / 100,
+            recommendation_count,
+            similarity_percent / 100,
         )
 
-        st.session_state["premium_results"] = results
-        st.session_state["premium_selected"] = selected
-
-    st.markdown("<br>", unsafe_allow_html=True)
+        st.session_state["cine_results"] = results
+        st.session_state["cine_selected"] = selected_movie
 
 
-# =========================================================
-# RECOMMENDATIONS
-# =========================================================
+# ============================================================
+# RECOMMENDATION CARDS — FOUR PER ROW
+# ============================================================
 
 if (
-    selected
-    and st.session_state.get("premium_selected") == selected
-    and "premium_results" in st.session_state
+    selected_movie
+    and st.session_state.get("cine_selected") == selected_movie
+    and "cine_results" in st.session_state
 ):
 
-    results = st.session_state["premium_results"]
+    results = st.session_state["cine_results"]
 
-    st.markdown("---")
+    st.divider()
 
-    title_col, badge_col = st.columns([3, 1])
+    st.markdown(
+        '<div class="section-heading">🍿 Recommended Movies</div>',
+        unsafe_allow_html=True,
+    )
 
-    with title_col:
-
-        st.markdown(
-            '<div class="section-title">🍿 Curated for your taste</div>',
-            unsafe_allow_html=True,
-        )
-
-        st.markdown(
-            f'<div class="section-subtitle">'
-            f'Because you liked <b>{html.escape(selected)}</b>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-
-    with badge_col:
-
-        st.markdown(
-            '<div style="text-align:right">'
-            '<span class="pill">AI-POWERED MATCHES</span>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
+    st.caption(f"Movies similar to {selected_movie}")
 
     if not results:
 
-        st.markdown(
-            """
-            <div class="empty-state">
-                <h3>No close matches found</h3>
-                Try lowering the minimum similarity threshold.
-            </div>
-            """,
-            unsafe_allow_html=True,
+        st.warning(
+            "No recommendations found. Lower the similarity threshold."
         )
 
     else:
 
+        # Four cards per row, like the reference design
         for start in range(0, len(results), 4):
 
-            batch = results[start:start + 4]
-            cols = st.columns(4, gap="medium")
+            row_results = results[start:start + 4]
+            columns = st.columns(4, gap="large")
 
-            for col, (movie_idx, score) in zip(cols, batch):
+            for col, item in zip(columns, row_results):
 
                 with col:
 
-                    movie = movies.iloc[movie_idx]
-                    title = str(movie["title"])
-                    info = movie_info(title)
+                    title = item["title"]
+                    score = item["score"]
+                    local_row = item["row"]
 
-                    with st.container(border=True):
+                    meta = movie_metadata(
+                        title,
+                        local_row,
+                    )
 
-                        if info["poster"]:
+                    poster = meta.get("poster")
 
-                            st.image(
-                                info["poster"],
-                                use_container_width=True,
-                            )
+                    if poster:
 
-                        else:
+                        st.image(
+                            poster,
+                            use_container_width=True,
+                        )
 
-                            st.markdown(
-                                """
-                                <div class="empty-state">
-                                🎬<br><br>Poster unavailable
-                                </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
+                    else:
 
                         st.markdown(
-                            f'<div class="movie-title">'
-                            f'{html.escape(title)}</div>',
+                            """
+                            <div style="
+                                width:100%;
+                                height:250px;
+                                background:#202124;
+                                border-radius:10px;
+                                display:flex;
+                                align-items:center;
+                                justify-content:center;
+                                color:#b0b0b0;
+                                text-align:center;
+                            ">
+                                Poster unavailable
+                            </div>
+                            """,
                             unsafe_allow_html=True,
                         )
 
-                        st.markdown(
-                            f'<div class="movie-meta">'
-                            f'🗓️ {html.escape(str(info["year"]))}<br>'
-                            f'⭐ {safe_number(info["rating"])}/10<br>'
-                            f'🎭 {html.escape(", ".join(info["genres"][:3]) if info["genres"] else genres_from_row(movie))}'
-                            f'</div>',
-                            unsafe_allow_html=True,
-                        )
+                    st.markdown(
+                        f'<div class="movie-card-title">{title}</div>',
+                        unsafe_allow_html=True,
+                    )
 
-                        st.markdown(
-                            f'<div class="score-label">'
-                            f'✦ {score * 100:.1f}% MATCH'
-                            f'</div>',
-                            unsafe_allow_html=True,
-                        )
+                    genres = format_genres(
+                        local_row.get("genres")
+                    )
 
-                        st.progress(
-                            min(max(float(score), 0.0), 1.0)
-                        )
+                    display_metadata(
+                        meta,
+                        genres=genres,
+                    )
+
+                    st.markdown(
+                        f'<div class="similarity-label">'
+                        f'🎯 Similarity: {score * 100:.1f}%'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+
+                    st.progress(
+                        min(max(score, 0.0), 1.0)
+                    )
 
 
-# =========================================================
+# ============================================================
 # FOOTER
-# =========================================================
+# ============================================================
 
 st.markdown(
     """
     <div class="footer">
-        <div style="font-size:19px;font-weight:800;color:#e9e9f2;">
-            🎬 Cine<span style="color:#ff426b;">Match</span>
-        </div>
-        <br>
-        Discover cinema beyond the ordinary.<br>
-        Built with Python · Machine Learning · Streamlit · TMDB
-        <br><br>
-        This product uses the TMDB API but is not endorsed
-        or certified by TMDB.
+    <b>CineMatch</b> | Movie Recommendation System<br><br>
+    This product uses the TMDB API but is not endorsed
+    or certified by TMDB.
     </div>
     """,
     unsafe_allow_html=True,
