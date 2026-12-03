@@ -1,5 +1,7 @@
 
 import os
+import json
+import ast
 import pickle
 from pathlib import Path
 
@@ -36,7 +38,7 @@ MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # =========================================================
-# CUSTOM CSS
+# CSS
 # =========================================================
 
 st.markdown(
@@ -69,6 +71,12 @@ st.markdown(
         min-height: 55px;
     }
 
+    .movie-info {
+        font-size: 15px;
+        text-align: center;
+        color: #9CA3AF;
+    }
+
     .similarity-text {
         font-size: 16px;
         text-align: center;
@@ -92,33 +100,49 @@ st.markdown(
 
 
 # =========================================================
-# HUGGING FACE DOWNLOAD
+# TMDB API KEY
+# =========================================================
+
+def get_tmdb_api_key():
+
+    try:
+        key = st.secrets.get("TMDB_API_KEY", "")
+
+        if key:
+            return key
+
+    except Exception:
+        pass
+
+    return os.getenv("TMDB_API_KEY", "")
+
+
+TMDB_API_KEY = get_tmdb_api_key()
+
+
+# =========================================================
+# DOWNLOAD MODEL FROM HUGGING FACE
 # =========================================================
 
 def download_similarity_model():
 
     if SIMILARITY_PATH.exists():
-        # Reuse a previously completed download
+
         if SIMILARITY_PATH.stat().st_size > 100_000_000:
             return SIMILARITY_PATH
 
-        # Remove suspiciously small/incomplete model
         SIMILARITY_PATH.unlink()
 
     temporary_path = MODEL_DIR / "similarity.pkl.download"
-
-    headers = {
-        "User-Agent": "CineMatch-Streamlit-App"
-    }
 
     try:
 
         with requests.get(
             HF_MODEL_URL,
-            headers=headers,
             stream=True,
             allow_redirects=True,
             timeout=(30, 600),
+            headers={"User-Agent": "CineMatch"},
         ) as response:
 
             response.raise_for_status()
@@ -131,7 +155,7 @@ def download_similarity_model():
 
             progress = st.progress(
                 0,
-                text="Downloading recommendation model from Hugging Face..."
+                text="Downloading recommendation model...",
             )
 
             with open(temporary_path, "wb") as file:
@@ -154,37 +178,31 @@ def download_similarity_model():
 
                             progress.progress(
                                 percentage,
-                                text=(
-                                    "Downloading similarity matrix: "
-                                    f"{percentage}%"
-                                ),
+                                text=f"Downloading model: {percentage}%",
                             )
 
             progress.empty()
 
-        # Approx. 176 MiB; reject HTML/pointer/error responses
         if temporary_path.stat().st_size < 100_000_000:
 
             raise RuntimeError(
                 "Downloaded model is too small. "
-                "Check that similarity.pkl exists in the "
-                "Hugging Face repository root."
+                "Please verify the Hugging Face file."
             )
 
-        # Verify the artifact is readable before accepting it
-        test_matrix = joblib.load(temporary_path)
+        # Validate artifact with joblib before accepting it
+        test_model = joblib.load(temporary_path)
 
-        if not isinstance(test_matrix, np.ndarray):
-            test_matrix = np.asarray(test_matrix)
+        if not isinstance(test_model, np.ndarray):
+            test_model = np.asarray(test_model)
 
-        if test_matrix.shape != (4803, 4803):
+        if test_model.shape != (4803, 4803):
 
-            raise RuntimeError(
-                "Downloaded matrix has unexpected shape: "
-                f"{test_matrix.shape}"
+            raise ValueError(
+                f"Unexpected model dimensions: {test_model.shape}"
             )
 
-        del test_matrix
+        del test_model
 
         temporary_path.replace(SIMILARITY_PATH)
 
@@ -196,12 +214,12 @@ def download_similarity_model():
             temporary_path.unlink()
 
         raise RuntimeError(
-            f"Failed to download/load Hugging Face model: {error}"
+            f"Hugging Face model download failed: {error}"
         ) from error
 
 
 # =========================================================
-# LOAD MOVIE DATABASE
+# LOAD MOVIE DATA
 # =========================================================
 
 @st.cache_resource(show_spinner="Loading movie database...")
@@ -210,22 +228,19 @@ def load_movie_data():
     if not MOVIE_DATA_PATH.exists():
 
         raise FileNotFoundError(
-            f"Movie data not found: {MOVIE_DATA_PATH}"
+            f"Movie data file missing: {MOVIE_DATA_PATH}"
         )
 
     with open(MOVIE_DATA_PATH, "rb") as file:
-        movie_data = pickle.load(file)
+        data = pickle.load(file)
 
-    if isinstance(movie_data, pd.DataFrame):
+    if isinstance(data, pd.DataFrame):
+        movies = data.copy()
 
-        movies = movie_data.copy()
-
-    elif isinstance(movie_data, dict):
-
-        movies = pd.DataFrame(movie_data)
+    elif isinstance(data, dict):
+        movies = pd.DataFrame(data)
 
     else:
-
         raise TypeError(
             "movie_data.pkl must contain a DataFrame or dictionary."
         )
@@ -236,9 +251,7 @@ def load_movie_data():
             movies["title"] = movies["original_title"]
 
         else:
-            raise ValueError(
-                "Movie database does not contain a title column."
-            )
+            raise ValueError("Movie title column is missing.")
 
     movies["title"] = movies["title"].astype(str)
 
@@ -248,15 +261,15 @@ def load_movie_data():
 
 
 # =========================================================
-# LOAD SIMILARITY MATRIX USING JOBLIB
+# LOAD SIMILARITY MATRIX
 # =========================================================
 
-@st.cache_resource(show_spinner="Loading recommendation model...")
+@st.cache_resource(show_spinner="Loading recommendation engine...")
 def load_similarity_matrix():
 
     model_path = download_similarity_model()
 
-    # IMPORTANT: This artifact was verified locally with joblib.load()
+    # Verified locally: joblib.load returns ndarray (4803, 4803)
     similarity = joblib.load(model_path)
 
     if not isinstance(similarity, np.ndarray):
@@ -265,82 +278,130 @@ def load_similarity_matrix():
     if similarity.shape != (4803, 4803):
 
         raise ValueError(
-            "Unexpected similarity matrix shape: "
-            f"{similarity.shape}"
+            f"Unexpected similarity matrix shape: {similarity.shape}"
         )
 
     return similarity
 
 
 # =========================================================
-# TMDB API
+# GENRE FORMATTING
 # =========================================================
 
-def get_tmdb_api_key():
+def format_genres(value):
 
-    try:
+    if value is None:
+        return "Not available"
 
-        key = st.secrets.get("TMDB_API_KEY", "")
+    if isinstance(value, float) and pd.isna(value):
+        return "Not available"
 
-        if key:
-            return key
+    if isinstance(value, str):
 
-    except Exception:
-        pass
+        value = value.strip()
 
-    return os.getenv("TMDB_API_KEY", "")
+        if not value:
+            return "Not available"
+
+        try:
+            value = json.loads(value)
+
+        except Exception:
+
+            try:
+                value = ast.literal_eval(value)
+
+            except Exception:
+                return value
+
+    if isinstance(value, list):
+
+        names = []
+
+        for item in value:
+
+            if isinstance(item, dict):
+
+                name = item.get("name")
+
+                if name:
+                    names.append(str(name))
+
+            elif isinstance(item, str):
+                names.append(item)
+
+        if names:
+            return " • ".join(names)
+
+    return str(value)
 
 
-TMDB_API_KEY = get_tmdb_api_key()
-
+# =========================================================
+# TMDB POSTER SEARCH
+# =========================================================
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_poster(movie_title):
 
-    if not TMDB_API_KEY:
+    api_key = get_tmdb_api_key()
+
+    if not api_key:
         return None
 
-    url = "https://api.themoviedb.org/3/search/movie"
-
-    params = {
-        "api_key": TMDB_API_KEY,
-        "query": str(movie_title),
-        "language": "en-US",
-        "include_adult": False,
-    }
+    search_url = "https://api.themoviedb.org/3/search/movie"
 
     try:
 
         response = requests.get(
-            url,
-            params=params,
-            timeout=15,
+            search_url,
+            params={
+                "api_key": api_key,
+                "query": movie_title,
+                "language": "en-US",
+                "include_adult": False,
+            },
+            timeout=20,
         )
 
-        response.raise_for_status()
+        if response.status_code != 200:
+            return None
 
         results = response.json().get("results", [])
 
         if not results:
             return None
 
-        poster_path = results[0].get("poster_path")
+        # Prefer a result with a poster path
+        result = next(
+            (
+                item for item in results
+                if item.get("poster_path")
+            ),
+            None,
+        )
 
-        if poster_path:
+        if not result:
+            return None
 
-            return (
-                "https://image.tmdb.org/t/p/w500"
-                + poster_path
-            )
+        poster_path = result.get("poster_path")
+
+        if not poster_path:
+            return None
+
+        return (
+            "https://image.tmdb.org/t/p/w500"
+            + poster_path
+        )
 
     except requests.RequestException:
         return None
 
-    return None
+    except Exception:
+        return None
 
 
 # =========================================================
-# RECOMMENDATION FUNCTION
+# RECOMMENDATIONS
 # =========================================================
 
 def get_recommendations(
@@ -348,7 +409,7 @@ def get_recommendations(
     movies,
     similarity,
     number_of_recommendations=10,
-    minimum_similarity=0.0,
+    minimum_similarity=0,
 ):
 
     matching_rows = movies[
@@ -360,12 +421,6 @@ def get_recommendations(
         return []
 
     movie_index = int(matching_rows.index[0])
-
-    if movie_index >= similarity.shape[0]:
-
-        raise ValueError(
-            "Selected movie index is outside the similarity matrix."
-        )
 
     scores = similarity[movie_index]
 
@@ -388,7 +443,9 @@ def get_recommendations(
         if score < minimum_similarity:
             continue
 
-        title = str(movies.iloc[candidate_index]["title"])
+        title = str(
+            movies.iloc[candidate_index]["title"]
+        )
 
         if title.lower() == selected_movie.lower():
             continue
@@ -396,8 +453,8 @@ def get_recommendations(
         recommendations.append(
             {
                 "title": title,
-                "index": candidate_index,
                 "score": score,
+                "index": candidate_index,
             }
         )
 
@@ -429,7 +486,7 @@ st.divider()
 
 
 # =========================================================
-# LOAD APPLICATION DATA
+# LOAD MODELS
 # =========================================================
 
 try:
@@ -440,8 +497,7 @@ try:
     if len(movies) != similarity.shape[0]:
 
         st.error(
-            "Movie data and similarity matrix do not match. "
-            "They must have the same number of movies and ordering."
+            "Movie database and similarity matrix do not align."
         )
 
         st.stop()
@@ -463,22 +519,21 @@ with st.sidebar:
 
     recommendation_count = st.slider(
         "Number of recommendations",
-        min_value=5,
-        max_value=20,
-        value=10,
-        step=1,
+        5,
+        20,
+        10,
     )
 
     minimum_similarity_percent = st.slider(
         "Minimum similarity (%)",
-        min_value=0,
-        max_value=100,
-        value=0,
+        0,
+        100,
+        0,
         step=5,
     )
 
     minimum_similarity = (
-        minimum_similarity_percent / 100.0
+        minimum_similarity_percent / 100
     )
 
     st.divider()
@@ -491,12 +546,12 @@ with st.sidebar:
     )
 
     st.caption(
-        "Posters and movie search information are retrieved from TMDB."
+        "Movie posters and search information are retrieved from TMDB."
     )
 
 
 # =========================================================
-# MOVIE SELECTION
+# MOVIE SELECTOR
 # =========================================================
 
 st.markdown(
@@ -517,7 +572,7 @@ selected_movie = st.selectbox(
 
 
 # =========================================================
-# SELECTED MOVIE
+# SELECTED MOVIE DISPLAY
 # =========================================================
 
 if selected_movie:
@@ -559,16 +614,22 @@ if selected_movie:
 
         if "genres" in movies.columns:
 
-            genres = selected_row.get("genres")
+            genre_text = format_genres(
+                selected_row.get("genres")
+            )
 
-            if pd.notna(genres):
-                st.write(f"🎭 Genres: {genres}")
+            st.write(f"🎭 Genres: {genre_text}")
 
         if "overview" in movies.columns:
 
             overview = selected_row.get("overview")
 
-            if pd.notna(overview) and str(overview).strip():
+            if (
+                overview is not None
+                and not pd.isna(overview)
+                and str(overview).strip()
+            ):
+
                 st.write(str(overview))
 
     if st.button(
@@ -577,27 +638,20 @@ if selected_movie:
         use_container_width=True,
     ):
 
-        try:
+        recommendations = get_recommendations(
+            selected_movie,
+            movies,
+            similarity,
+            recommendation_count,
+            minimum_similarity,
+        )
 
-            recommendations = get_recommendations(
-                selected_movie=selected_movie,
-                movies=movies,
-                similarity=similarity,
-                number_of_recommendations=recommendation_count,
-                minimum_similarity=minimum_similarity,
-            )
-
-            st.session_state["recommendations"] = recommendations
-            st.session_state["selected_movie"] = selected_movie
-
-        except Exception as error:
-
-            st.error("Recommendation generation failed.")
-            st.exception(error)
+        st.session_state["recommendations"] = recommendations
+        st.session_state["selected_movie"] = selected_movie
 
 
 # =========================================================
-# RECOMMENDATION DISPLAY
+# RECOMMENDATION RESULTS
 # =========================================================
 
 if (
@@ -619,7 +673,7 @@ if (
     if not recommendations:
 
         st.warning(
-            "No recommendations found. Try lowering the minimum similarity."
+            "No recommendations found. Try reducing the similarity threshold."
         )
 
     else:
@@ -647,7 +701,7 @@ if (
                 else:
 
                     st.markdown(
-                        f"""
+                        """
                         <div style="
                             width:180px;
                             height:270px;
