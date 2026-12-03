@@ -5,19 +5,19 @@ import ast
 import pickle
 from pathlib import Path
 
+import requests
 import joblib
 import numpy as np
 import pandas as pd
-import requests
 import streamlit as st
 
 
-# =========================================================
-# CONFIGURATION
-# =========================================================
+# ============================================================
+# CONFIG
+# ============================================================
 
 st.set_page_config(
-    page_title="CineMatch | Movie Recommendation System",
+    page_title="CineMatch | Movie Recommendations",
     page_icon="🎬",
     layout="wide",
 )
@@ -34,58 +34,93 @@ HF_MODEL_URL = (
     "resolve/main/similarity.pkl"
 )
 
-MODEL_DIR.mkdir(parents=True, exist_ok=True)
+MODEL_DIR.mkdir(exist_ok=True)
 
 
-# =========================================================
-# STYLING
-# =========================================================
+# ============================================================
+# CUSTOM DESIGN
+# ============================================================
 
 st.markdown(
     """
     <style>
-    .main-title {
-        text-align:center;
-        font-size:50px;
-        font-weight:800;
-        margin-bottom:0;
+    .block-container {
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+        max-width: 1600px;
     }
 
-    .subtitle {
-        text-align:center;
-        font-size:19px;
-        color:#9CA3AF;
-        margin-bottom:30px;
+    h1 {
+        font-weight: 800 !important;
+        letter-spacing: -1px;
     }
 
-    .section-title {
-        font-size:29px;
-        font-weight:700;
-        margin-top:20px;
+    .hero-subtitle {
+        color: #9ca3af;
+        font-size: 17px;
+        margin-top: -10px;
+        margin-bottom: 30px;
     }
 
-    .movie-title {
-        font-size:20px;
-        font-weight:700;
-        text-align:center;
-        min-height:55px;
+    .section-heading {
+        font-size: 27px;
+        font-weight: 750;
+        margin-top: 12px;
+        margin-bottom: 18px;
     }
 
-    .similarity-text {
-        font-size:16px;
-        text-align:center;
-        margin-top:8px;
+    .movie-card-title {
+        font-size: 17px;
+        font-weight: 700;
+        min-height: 48px;
+        line-height: 1.35;
+        margin-top: 10px;
+        margin-bottom: 8px;
+    }
+
+    .movie-meta {
+        font-size: 13px;
+        color: #c0c0c0;
+        line-height: 1.9;
+    }
+
+    .selected-title {
+        font-size: 32px;
+        font-weight: 800;
+        margin-bottom: 15px;
+    }
+
+    .selected-meta {
+        font-size: 15px;
+        line-height: 2.1;
+        color: #d2d2d2;
+    }
+
+    .similarity-label {
+        font-size: 14px;
+        font-weight: 700;
+        margin-top: 9px;
+        margin-bottom: 5px;
     }
 
     .footer {
-        text-align:center;
-        color:#9CA3AF;
-        font-size:13px;
-        margin-top:40px;
+        text-align: center;
+        color: #9ca3af;
+        font-size: 13px;
+        margin-top: 45px;
     }
 
     div[data-testid="stImage"] img {
-        border-radius:12px;
+        border-radius: 10px;
+    }
+
+    div[data-testid="stProgressBar"] {
+        height: 8px;
+    }
+
+    button[kind="primary"] {
+        min-height: 48px;
+        font-weight: 700;
     }
     </style>
     """,
@@ -93,37 +128,70 @@ st.markdown(
 )
 
 
-# =========================================================
-# TMDB API CONFIG
-# =========================================================
+# ============================================================
+# TMDB CREDENTIALS
+# ============================================================
 
-def get_tmdb_api_key():
+def get_tmdb_credentials():
+
+    api_key = ""
+    bearer = ""
 
     try:
-        value = st.secrets.get("TMDB_API_KEY", "")
-        if value:
-            return str(value).strip()
+        api_key = str(
+            st.secrets.get("TMDB_API_KEY", "")
+        ).strip()
+
+        bearer = str(
+            st.secrets.get("TMDB_ACCESS_TOKEN", "")
+        ).strip()
+
     except Exception:
         pass
 
-    return os.getenv("TMDB_API_KEY", "").strip()
+    api_key = api_key or os.getenv("TMDB_API_KEY", "")
+    bearer = bearer or os.getenv("TMDB_ACCESS_TOKEN", "")
+
+    return api_key.strip(), bearer.strip()
 
 
-def get_tmdb_bearer_token():
+def tmdb_request(url, params=None):
+
+    api_key, bearer = get_tmdb_credentials()
+
+    headers = {}
+    params = params.copy() if params else {}
+
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+
+    elif api_key:
+        params["api_key"] = api_key
+
+    else:
+        return None
 
     try:
-        value = st.secrets.get("TMDB_ACCESS_TOKEN", "")
-        if value:
-            return str(value).strip()
-    except Exception:
-        pass
 
-    return os.getenv("TMDB_ACCESS_TOKEN", "").strip()
+        response = requests.get(
+            url,
+            headers=headers,
+            params=params,
+            timeout=15,
+        )
+
+        if response.status_code != 200:
+            return None
+
+        return response.json()
+
+    except requests.RequestException:
+        return None
 
 
-# =========================================================
-# HUGGING FACE MODEL DOWNLOAD
-# =========================================================
+# ============================================================
+# HUGGING FACE SIMILARITY MATRIX
+# ============================================================
 
 def download_similarity_model():
 
@@ -134,97 +202,64 @@ def download_similarity_model():
 
         SIMILARITY_PATH.unlink()
 
-    temporary_path = MODEL_DIR / "similarity.pkl.download"
+    temp_path = MODEL_DIR / "similarity.download"
 
     try:
 
         with requests.get(
             HF_MODEL_URL,
             stream=True,
-            allow_redirects=True,
             timeout=(30, 600),
-            headers={"User-Agent": "CineMatch-Streamlit"},
         ) as response:
 
             response.raise_for_status()
 
-            total_size = int(
-                response.headers.get("content-length", 0)
-            )
-
-            downloaded = 0
-
-            progress = st.progress(
-                0,
-                text="Downloading recommendation model...",
-            )
-
-            with open(temporary_path, "wb") as file:
+            with open(temp_path, "wb") as file:
 
                 for chunk in response.iter_content(
                     chunk_size=1024 * 1024
                 ):
 
                     if chunk:
-
                         file.write(chunk)
-                        downloaded += len(chunk)
 
-                        if total_size:
+        if temp_path.stat().st_size < 100_000_000:
+            raise ValueError("Downloaded model file is too small.")
 
-                            percentage = min(
-                                100,
-                                int(downloaded * 100 / total_size),
-                            )
-
-                            progress.progress(
-                                percentage,
-                                text=f"Downloading model: {percentage}%",
-                            )
-
-            progress.empty()
-
-        if temporary_path.stat().st_size < 100_000_000:
-            raise RuntimeError(
-                "Downloaded similarity model is unexpectedly small."
-            )
-
-        test_model = joblib.load(temporary_path)
+        test_model = joblib.load(temp_path)
 
         if not isinstance(test_model, np.ndarray):
             test_model = np.asarray(test_model)
 
         if test_model.shape != (4803, 4803):
             raise ValueError(
-                f"Unexpected similarity matrix shape: {test_model.shape}"
+                f"Invalid similarity matrix: {test_model.shape}"
             )
 
         del test_model
 
-        temporary_path.replace(SIMILARITY_PATH)
+        temp_path.replace(SIMILARITY_PATH)
 
         return SIMILARITY_PATH
 
-    except Exception as error:
+    except Exception:
 
-        if temporary_path.exists():
-            temporary_path.unlink()
+        if temp_path.exists():
+            temp_path.unlink()
 
-        raise RuntimeError(
-            f"Hugging Face model error: {error}"
-        ) from error
+        raise
 
 
-# =========================================================
-# MOVIE DATA
-# =========================================================
+# ============================================================
+# LOAD MOVIES
+# ============================================================
 
-@st.cache_resource(show_spinner="Loading movie database...")
-def load_movie_data():
+@st.cache_resource(show_spinner="Loading CineMatch database...")
+def load_movies():
 
     if not MOVIE_DATA_PATH.exists():
         raise FileNotFoundError(
-            f"Movie data missing: {MOVIE_DATA_PATH}"
+            f"Movie database not found: {MOVIE_DATA_PATH}"
         )
 
     with open(MOVIE_DATA_PATH, "rb") as file:
@@ -238,7 +273,7 @@ def load_movie_data():
 
     else:
         raise TypeError(
-            "movie_data.pkl must contain DataFrame or dictionary."
+            "movie_data.pkl must contain DataFrame or dictionary"
         )
 
     if "title" not in movies.columns:
@@ -247,38 +282,34 @@ def load_movie_data():
             movies["title"] = movies["original_title"]
 
         else:
-            raise ValueError("Movie title column is missing.")
+            raise ValueError("Movie title column not found.")
 
     movies["title"] = movies["title"].astype(str)
 
     return movies.reset_index(drop=True)
 
 
-# =========================================================
-# SIMILARITY MATRIX
-# =========================================================
+@st.cache_resource(show_spinner="Loading recommendation model...")
+def load_similarity():
 
-@st.cache_resource(show_spinner="Loading recommendation engine...")
-def load_similarity_matrix():
+    path = download_similarity_model()
 
-    model_path = download_similarity_model()
+    matrix = joblib.load(path)
 
-    similarity = joblib.load(model_path)
+    if not isinstance(matrix, np.ndarray):
+        matrix = np.asarray(matrix)
 
-    if not isinstance(similarity, np.ndarray):
-        similarity = np.asarray(similarity)
-
-    if similarity.shape != (4803, 4803):
+    if matrix.shape != (4803, 4803):
         raise ValueError(
-            f"Invalid similarity matrix shape: {similarity.shape}"
+            f"Expected similarity shape (4803, 4803), got {matrix.shape}"
         )
 
-    return similarity
+    return matrix
 
 
-# =========================================================
-# GENRE FORMATTER
-# =========================================================
+# ============================================================
+# FORMAT GENRES
+# ============================================================
 
 def format_genres(value):
 
@@ -290,16 +321,14 @@ def format_genres(value):
 
     if isinstance(value, str):
 
-        value = value.strip()
-
-        if not value:
-            return "Not available"
-
         try:
             value = json.loads(value)
+
         except Exception:
+
             try:
                 value = ast.literal_eval(value)
+
             except Exception:
                 return value
 
@@ -311,6 +340,7 @@ def format_genres(value):
 
             if isinstance(item, dict):
                 name = item.get("name")
+
                 if name:
                     names.append(str(name))
 
@@ -318,195 +348,279 @@ def format_genres(value):
                 names.append(item)
 
         if names:
-            return " • ".join(names)
+            return ", ".join(names)
 
     return str(value)
 
 
-# =========================================================
-# TMDB POSTER LOOKUP WITH DIAGNOSTICS
-# =========================================================
+# ============================================================
+# TMDB SEARCH AND MOVIE METADATA
+# ============================================================
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def fetch_poster(movie_title):
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_tmdb_movie(title):
 
-    api_key = get_tmdb_api_key()
-    bearer_token = get_tmdb_bearer_token()
+    data = tmdb_request(
+        "https://api.themoviedb.org/3/search/movie",
+        {
+            "query": title,
+            "language": "en-US",
+            "include_adult": "false",
+        },
+    )
 
-    if not api_key and not bearer_token:
-        return None, "TMDB credentials missing in Streamlit Secrets"
+    if not data:
+        return {}
 
-    headers = {}
+    results = data.get("results", [])
 
-    params = {
-        "query": str(movie_title),
-        "language": "en-US",
-        "include_adult": "false",
+    if not results:
+        return {}
+
+    # Prefer exact title match
+    title_lower = title.lower().strip()
+
+    exact = next(
+        (
+            item for item in results
+            if item.get("title", "").lower().strip()
+            == title_lower
+        ),
+        None,
+    )
+
+    chosen = exact or results[0]
+
+    return chosen
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_tmdb_details(movie_id):
+
+    if not movie_id:
+        return {}
+
+    data = tmdb_request(
+        f"https://api.themoviedb.org/3/movie/{movie_id}",
+        {"language": "en-US"},
+    )
+
+    return data or {}
+
+
+def get_poster_url(title):
+
+    result = get_tmdb_movie(title)
+
+    poster_path = result.get("poster_path")
+
+    if not poster_path:
+        return None
+
+    return (
+        "https://image.tmdb.org/t/p/w500"
+        + poster_path
+    )
+
+
+def movie_metadata(title, row=None):
+
+    result = get_tmdb_movie(title)
+
+    movie_id = result.get("id")
+    details = get_tmdb_details(movie_id) if movie_id else {}
+
+    year = ""
+
+    release_date = (
+        details.get("release_date")
+        or result.get("release_date")
+        or ""
+    )
+
+    if release_date:
+        year = str(release_date)[:4]
+
+    rating = (
+        details.get("vote_average")
+        or result.get("vote_average")
+    )
+
+    popularity = (
+        details.get("popularity")
+        or result.get("popularity")
+    )
+
+    runtime = details.get("runtime")
+
+    if row is not None:
+
+        if not year:
+            local_date = row.get("release_date")
+
+            if local_date and not pd.isna(local_date):
+                year = str(local_date)[:4]
+
+        if rating is None:
+            rating = row.get("vote_average")
+
+        if popularity is None:
+            popularity = row.get("popularity")
+
+        if runtime is None:
+            runtime = row.get("runtime")
+
+    return {
+        "year": year or "N/A",
+        "rating": rating,
+        "runtime": runtime,
+        "popularity": popularity,
+        "genres": details.get("genres"),
+        "poster": (
+            "https://image.tmdb.org/t/p/w500"
+            + result["poster_path"]
+            if result.get("poster_path")
+            else None
+        ),
+        "overview": details.get("overview")
+        or result.get("overview")
+        or "",
     }
 
-    # TMDB v4 Bearer token, if configured
-    if bearer_token:
-        headers["Authorization"] = f"Bearer {bearer_token}"
 
-    # TMDB v3 API key, if configured
-    elif api_key:
-        params["api_key"] = api_key
+# ============================================================
+# RECOMMENDATIONS
+# ============================================================
 
-    try:
-
-        response = requests.get(
-            "https://api.themoviedb.org/3/search/movie",
-            headers=headers,
-            params=params,
-            timeout=20,
-        )
-
-        if response.status_code != 200:
-
-            try:
-                detail = response.json().get(
-                    "status_message",
-                    "TMDB request failed",
-                )
-            except Exception:
-                detail = response.text[:180]
-
-            return None, f"TMDB HTTP {response.status_code}: {detail}"
-
-        data = response.json()
-        results = data.get("results", [])
-
-        if not results:
-            return None, "TMDB search returned no results"
-
-        # Find a result that has an actual poster
-        result = next(
-            (
-                movie for movie in results
-                if movie.get("poster_path")
-            ),
-            None,
-        )
-
-        if not result:
-            return None, "TMDB found movie but no poster_path"
-
-        poster_path = result["poster_path"]
-
-        poster_url = (
-            "https://image.tmdb.org/t/p/w500"
-            + poster_path
-        )
-
-        return poster_url, "OK"
-
-    except requests.Timeout:
-        return None, "TMDB request timed out"
-
-    except requests.RequestException as error:
-        return None, f"TMDB network error: {type(error).__name__}"
-
-    except Exception as error:
-        return None, f"Poster error: {type(error).__name__}"
-
-
-# =========================================================
-# RECOMMENDATION ENGINE
-# =========================================================
-
-def get_recommendations(
-    selected_movie,
+def recommend_movies(
+    title,
     movies,
     similarity,
-    number_of_recommendations,
+    count,
     minimum_similarity,
 ):
 
-    matching_rows = movies[
-        movies["title"].str.lower()
-        == selected_movie.lower()
+    matches = movies[
+        movies["title"].str.lower() == title.lower()
     ]
 
-    if matching_rows.empty:
+    if matches.empty:
         return []
 
-    movie_index = int(matching_rows.index[0])
+    movie_index = int(matches.index[0])
 
     scores = similarity[movie_index]
 
-    ranked_indices = np.argsort(scores)[::-1]
+    indices = np.argsort(scores)[::-1]
 
     recommendations = []
 
-    for candidate_index in ranked_indices:
+    for idx in indices:
 
-        candidate_index = int(candidate_index)
+        idx = int(idx)
 
-        if candidate_index == movie_index:
+        if idx == movie_index:
             continue
 
-        if candidate_index >= len(movies):
+        if idx >= len(movies):
             continue
 
-        score = float(scores[candidate_index])
+        score = float(scores[idx])
 
         if score < minimum_similarity:
             continue
 
-        title = str(
-            movies.iloc[candidate_index]["title"]
-        )
-
-        if title.lower() == selected_movie.lower():
-            continue
+        row = movies.iloc[idx]
 
         recommendations.append(
             {
-                "title": title,
+                "title": str(row["title"]),
                 "score": score,
-                "index": candidate_index,
+                "index": idx,
+                "row": row,
             }
         )
 
-        if len(recommendations) >= number_of_recommendations:
+        if len(recommendations) >= count:
             break
 
     return recommendations
 
 
-# =========================================================
-# HEADER
-# =========================================================
+# ============================================================
+# DISPLAY MOVIE METADATA
+# ============================================================
 
-st.markdown(
-    '<div class="main-title">🎬 CineMatch</div>',
-    unsafe_allow_html=True,
-)
+def display_metadata(meta, genres=None):
+
+    year = meta.get("year", "N/A")
+    rating = meta.get("rating")
+    runtime = meta.get("runtime")
+    popularity = meta.get("popularity")
+
+    st.markdown(
+        f"🗓️ **Release Year:** {year}"
+    )
+
+    if rating is not None and not pd.isna(rating):
+
+        try:
+            st.markdown(
+                f"⭐ **Rating:** {float(rating):.1f}/10"
+            )
+        except Exception:
+            pass
+
+    if genres:
+        st.markdown(f"🎭 **Genres:** {genres}")
+
+    if runtime is not None and not pd.isna(runtime):
+
+        try:
+            st.markdown(
+                f"⏱️ **Runtime:** {int(runtime)} minutes"
+            )
+        except Exception:
+            pass
+
+    if popularity is not None and not pd.isna(popularity):
+
+        try:
+            st.markdown(
+                f"📊 **Popularity:** {float(popularity):.1f}"
+            )
+        except Exception:
+            pass
+
+
+# ============================================================
+# HEADER
+# ============================================================
+
+st.title("🎬 CineMatch")
 
 st.markdown(
     """
-    <div class="subtitle">
-    Discover movies you'll love with intelligent content-based recommendations.
+    <div class="hero-subtitle">
+    Discover your next favorite movie with intelligent recommendations.
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-st.divider()
 
-
-# =========================================================
+# ============================================================
 # LOAD DATA
-# =========================================================
+# ============================================================
 
 try:
 
-    movies = load_movie_data()
-    similarity = load_similarity_matrix()
+    movies = load_movies()
+    similarity = load_similarity()
 
     if len(movies) != similarity.shape[0]:
         st.error(
-            "Movie database and similarity matrix do not align."
+            "Movie database and similarity matrix sizes do not match."
         )
         st.stop()
 
@@ -517,19 +631,19 @@ except Exception as error:
     st.stop()
 
 
-# =========================================================
+# ============================================================
 # SIDEBAR
-# =========================================================
+# ============================================================
 
 with st.sidebar:
 
-    st.title("⚙️ Settings")
+    st.header("⚙️ Settings")
 
     recommendation_count = st.slider(
         "Number of recommendations",
-        min_value=5,
+        min_value=4,
         max_value=20,
-        value=10,
+        value=12,
     )
 
     similarity_percent = st.slider(
@@ -540,96 +654,125 @@ with st.sidebar:
         step=5,
     )
 
-    minimum_similarity = similarity_percent / 100
-
     st.divider()
 
     st.markdown("### About CineMatch")
 
     st.write(
-        "CineMatch uses movie metadata and cosine similarity "
-        "to recommend movies with similar content."
+        "CineMatch is a content-based movie recommendation system "
+        "built using Python, machine learning and Streamlit."
+    )
+
+    st.write(
+        "It recommends movies based on similarity between "
+        "movie content and metadata."
     )
 
     st.caption(
-        "Movie posters and search information are retrieved from TMDB."
+        "Movie posters and additional metadata are retrieved from TMDB."
     )
 
 
-# =========================================================
-# MOVIE SELECTOR
-# =========================================================
+# ============================================================
+# SELECT MOVIE
+# ============================================================
 
 st.markdown(
-    '<div class="section-title">🔍 Find Similar Movies</div>',
+    '<div class="section-heading">🔍 Find Similar Movies</div>',
     unsafe_allow_html=True,
 )
 
-movie_titles = sorted(
+titles = sorted(
     movies["title"].dropna().unique().tolist()
 )
 
 selected_movie = st.selectbox(
     "Choose a movie you enjoy",
-    options=movie_titles,
+    titles,
     index=None,
-    placeholder="Search and select a movie...",
+    placeholder="Search for a movie...",
 )
 
 
-# =========================================================
+# ============================================================
 # SELECTED MOVIE DISPLAY
-# =========================================================
+# ============================================================
 
 if selected_movie:
-
-    st.divider()
-    st.subheader("Your Selected Movie")
 
     selected_row = movies[
         movies["title"] == selected_movie
     ].iloc[0]
 
-    selected_poster, selected_poster_status = fetch_poster(
-        selected_movie
+    selected_meta = movie_metadata(
+        selected_movie,
+        selected_row,
     )
 
-    left, right = st.columns(
+    st.divider()
+
+    st.markdown(
+        '<div class="section-heading">🎞️ Selected Movie</div>',
+        unsafe_allow_html=True,
+    )
+
+    poster_col, detail_col = st.columns(
         [1, 3],
         vertical_alignment="center",
     )
 
-    with left:
+    with poster_col:
 
-        if selected_poster:
-            st.image(selected_poster, width=300)
+        if selected_meta["poster"]:
+
+            st.image(
+                selected_meta["poster"],
+                width=300,
+            )
+
         else:
-            st.info("Poster unavailable")
-            st.caption(selected_poster_status)
 
-    with right:
+            st.info("Poster unavailable")
+
+    with detail_col:
 
         st.markdown(
-            f"<h2>{selected_movie}</h2>",
+            f'<div class="selected-title">{selected_movie}</div>',
             unsafe_allow_html=True,
         )
 
-        if "genres" in movies.columns:
-            st.write(
-                "🎭 Genres:",
-                format_genres(selected_row.get("genres")),
-            )
+        local_genres = format_genres(
+            selected_row.get("genres")
+        )
 
-        if "overview" in movies.columns:
+        tmdb_genres = selected_meta.get("genres")
 
-            overview = selected_row.get("overview")
+        if isinstance(tmdb_genres, list):
 
-            if (
-                overview is not None
-                and not pd.isna(overview)
-                and str(overview).strip()
-            ):
-                st.write(str(overview))
+            names = [
+                genre.get("name")
+                for genre in tmdb_genres
+                if genre.get("name")
+            ]
+
+            if names:
+                local_genres = ", ".join(names)
+
+        display_metadata(
+            selected_meta,
+            genres=local_genres,
+        )
+
+        overview = (
+            selected_meta.get("overview")
+            or selected_row.get("overview")
+            or ""
+        )
+
+        if overview and not pd.isna(overview):
+            st.write(overview)
+
+    st.divider()
 
     if st.button(
         "✨ Recommend Similar Movies",
@@ -637,113 +780,130 @@ if selected_movie:
         use_container_width=True,
     ):
 
-        recommendations = get_recommendations(
+        results = recommend_movies(
             selected_movie,
             movies,
             similarity,
             recommendation_count,
-            minimum_similarity,
+            similarity_percent / 100,
         )
 
-        st.session_state["recommendations"] = recommendations
-        st.session_state["selected_movie"] = selected_movie
+        st.session_state["cine_results"] = results
+        st.session_state["cine_selected"] = selected_movie
 
 
-# =========================================================
-# RECOMMENDATIONS
-# =========================================================
+# ============================================================
+# RECOMMENDATION CARDS — FOUR PER ROW
+# ============================================================
 
 if (
-    "recommendations" in st.session_state
-    and st.session_state.get("selected_movie") == selected_movie
+    selected_movie
+    and st.session_state.get("cine_selected") == selected_movie
+    and "cine_results" in st.session_state
 ):
 
-    recommendations = st.session_state["recommendations"]
+    results = st.session_state["cine_results"]
 
     st.divider()
 
     st.markdown(
-        '<div class="section-title">🍿 Recommended For You</div>',
+        '<div class="section-heading">🍿 Recommended Movies</div>',
         unsafe_allow_html=True,
     )
 
-    st.write(f"Movies similar to **{selected_movie}**")
+    st.caption(f"Movies similar to {selected_movie}")
 
-    if not recommendations:
+    if not results:
 
         st.warning(
-            "No recommendations found. Lower the minimum similarity."
+            "No recommendations found. Lower the similarity threshold."
         )
 
     else:
 
-        columns = st.columns(5)
+        # Four cards per row, like the reference design
+        for start in range(0, len(results), 4):
 
-        for position, recommendation in enumerate(recommendations):
+            row_results = results[start:start + 4]
+            columns = st.columns(4, gap="large")
 
-            title = recommendation["title"]
-            score = recommendation["score"]
+            for col, item in zip(columns, row_results):
 
-            column = columns[position % 5]
+                with col:
 
-            with column:
+                    title = item["title"]
+                    score = item["score"]
+                    local_row = item["row"]
 
-                poster, poster_status = fetch_poster(title)
+                    meta = movie_metadata(
+                        title,
+                        local_row,
+                    )
 
-                if poster:
+                    poster = meta.get("poster")
 
-                    st.image(poster, width=180)
+                    if poster:
 
-                else:
+                        st.image(
+                            poster,
+                            use_container_width=True,
+                        )
+
+                    else:
+
+                        st.markdown(
+                            """
+                            <div style="
+                                width:100%;
+                                height:250px;
+                                background:#202124;
+                                border-radius:10px;
+                                display:flex;
+                                align-items:center;
+                                justify-content:center;
+                                color:#b0b0b0;
+                                text-align:center;
+                            ">
+                                Poster unavailable
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
 
                     st.markdown(
-                        """
-                        <div style="
-                            width:180px;
-                            height:270px;
-                            border-radius:12px;
-                            background:#202020;
-                            display:flex;
-                            align-items:center;
-                            justify-content:center;
-                            text-align:center;
-                            padding:12px;
-                        ">
-                            Poster unavailable
-                        </div>
-                        """,
+                        f'<div class="movie-card-title">{title}</div>',
                         unsafe_allow_html=True,
                     )
 
-                    # Diagnostic shown below failed posters
-                    with st.expander("Poster issue"):
-                        st.caption(poster_status)
+                    genres = format_genres(
+                        local_row.get("genres")
+                    )
 
-                st.markdown(
-                    f'<div class="movie-title">{title}</div>',
-                    unsafe_allow_html=True,
-                )
+                    display_metadata(
+                        meta,
+                        genres=genres,
+                    )
 
-                st.markdown(
-                    f'<div class="similarity-text">'
-                    f'✨ Similarity: {score * 100:.1f}%'
-                    f'</div>',
-                    unsafe_allow_html=True,
-                )
+                    st.markdown(
+                        f'<div class="similarity-label">'
+                        f'🎯 Similarity: {score * 100:.1f}%'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
 
-                st.progress(
-                    min(max(score, 0.0), 1.0)
-                )
+                    st.progress(
+                        min(max(score, 0.0), 1.0)
+                    )
 
 
-# =========================================================
+# ============================================================
 # FOOTER
-# =========================================================
+# ============================================================
 
 st.markdown(
     """
     <div class="footer">
-    CineMatch | Movie Recommendation System<br>
+    <b>CineMatch</b> | Movie Recommendation System<br><br>
     This product uses the TMDB API but is not endorsed
     or certified by TMDB.
     </div>
